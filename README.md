@@ -1,150 +1,179 @@
-# 컨베이어 QC 모니터링 시스템
+# 🏭 컨베이어 QC 모니터링 시스템
 
-Jetson에서 카메라 영상으로 지우개의 품질을 판정하고, STM32에서 컨베이어와 분류 장치를 제어하며, 판정 결과를 MySQL에 저장하는 프로젝트입니다.
+카메라 영상으로 지우개의 품질을 판정하고, STM32로 물품을 분류하는 자동화 시스템입니다.
 
-## 시스템 구성
+Jetson의 영상 판정, STM32의 하드웨어 제어, MySQL의 검사 이력 저장을 연결한 팀 프로젝트입니다.
+
+---
+
+## 👤 담당 역할
+
+**STM32 기반 트래킹 센서·서보모터·LCD 제어를 담당했습니다.**
+
+| 구성 요소 | 담당 내용 |
+| --- | --- |
+| 트래킹 센서 | 물품의 통과 여부를 감지하는 센서 입력 처리 |
+| 서보모터 | 가이드판을 움직여 물품의 이동 경로 변경 |
+| LCD | 시스템 정보를 표시하는 LCD 제어 |
+
+센서 입력과 구동장치를 연동해 물품이 실제로 분류되는 동작을 구현했습니다.
+
+---
+
+## 🛠 사용 기술
+
+![C](https://img.shields.io/badge/C-00599C?style=flat&logo=c&logoColor=white)
+![STM32](https://img.shields.io/badge/STM32-03234B?style=flat&logo=stmicroelectronics&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat&logo=python&logoColor=white)
+![NVIDIA Jetson](https://img.shields.io/badge/NVIDIA_Jetson-76B900?style=flat&logo=nvidia&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat&logo=opencv&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=flat&logo=mysql&logoColor=white)
+
+| 구분 | 사용 기술 |
+| --- | --- |
+| MCU | STM32F411RE |
+| 펌웨어 | C, STM32 HAL/CMSIS |
+| 하드웨어 | 컨베이어, 서보모터, 트래킹 센서, LCD, Wi-Fi 모듈 |
+| 영상 판정 | Jetson, Python, OpenCV, Ultralytics YOLO 분류 모델 |
+| 통신 | TCP/IP |
+| 데이터베이스 | MySQL |
+| 개발 도구 | STM32CubeIDE, CMake |
+
+---
+
+## 1. 프로젝트 개요
+
+컨베이어로 이동하는 제품을 카메라로 촬영하고 정상·불량 여부를 판정합니다.
+
+판정 결과는 TCP 중계 서버를 통해 STM32와 SQL 클라이언트에 전달됩니다. STM32는 센서 상태와 판정 결과에 따라 물품을 분류하고, SQL 클라이언트는 검사 결과를 데이터베이스에 저장합니다.
+
+### 주요 기능
+
+- 카메라 영상 기반 제품 품질 판정
+- 센서 입력을 이용한 물품 감지
+- 서보모터를 이용한 분류 경로 전환
+- 정상·불량 개수 집계 및 LCD 표시
+- 검사 결과와 신뢰도의 데이터베이스 저장
+- 판정 누락 및 분류 이상에 대한 오류 처리
+
+## 2. 시스템 구성
+
+```mermaid
+flowchart TD
+    A[카메라] --> B[Jetson · 제품 품질 판정]
+    B --> C[TCP 중계 서버]
+    C --> D[STM32 · 분류 장치 제어]
+    C --> E[SQL 클라이언트]
+    E --> F[MySQL · 검사 이력 저장]
+    G[트래킹 센서] --> D
+    D --> H[컨베이어]
+    D --> I[서보모터 · 가이드판]
+    D --> J[LCD]
+```
+
+## 3. 시스템 동작
+
+1. 컨베이어 위의 제품을 카메라로 촬영합니다.
+2. Jetson에서 제품 이미지를 분류합니다.
+3. 배경이 아닌 분류 결과 5개를 모아 다수결로 최종 클래스를 결정합니다.
+4. 정상·불량 판정과 신뢰도를 STM32 및 SQL 클라이언트에 전송합니다.
+5. STM32는 센서 상태와 판정 결과를 바탕으로 분류 장치를 제어합니다.
+6. 정상·불량 개수를 관리하고 검사 결과를 MySQL에 저장합니다.
+
+## 4. STM32 제어
+
+### 트래킹 센서 입력
+
+제품의 통과 여부를 감지해 분류 동작에 활용합니다.
+
+입구와 정상 출구 센서는 입력 상태가 50 ms 이상 유지되는 경우에만 상태를 변경하도록 구성해 순간적인 입력 변화를 걸러냅니다.
+
+### 서보모터 분류
+
+서보모터에 연결한 가이드판의 위치를 바꿔 제품의 이동 경로를 전환합니다.
+
+센서 입력과 판정 결과를 연동해 제품이 분류 경로로 이동하도록 제어합니다.
+
+### LCD 표시
+
+LCD에 시스템 정보를 표시해 장치의 동작 상태를 확인할 수 있도록 구성했습니다.
+
+### 오류 처리
+
+전체 STM32 펌웨어에서는 다음 상황을 확인하고 오류 정지를 처리합니다.
+
+- 제품 판정 누락
+- 출구 감지 시간 초과
+- 판정과 실제 분류 경로의 불일치
+
+## 5. 통신 및 데이터 저장
+
+Jetson은 제품의 판정 결과를 STM32와 SQL 클라이언트에 전달합니다.
 
 ```text
-카메라 → Jetson (YOLO 분류) → TCP 중계 서버
-                              ├─ UTW_ARD → STM32 → 컨베이어·서보·센서·LCD
-                              └─ UTW_SQL → SQL 클라이언트 → MySQL
-```
-
-TCP 중계 서버 구현, 학습 모델(`best.pt`), DB 초기화 스크립트는 이 저장소에 포함되어 있지 않습니다. 전체 시스템을 실행하려면 별도로 준비해야 합니다.
-
-| 경로 | 역할 |
-| --- | --- |
-| `jetson_client/qc_client.py` | 웹캠 영상 분류 및 판정 결과 전송 |
-| `stm32_client/` | STM32F411RE 펌웨어, HAL/CMSIS, CMake 및 STM32CubeIDE 프로젝트 |
-| `sql_client/sql_client.c` | TCP 메시지 수신 및 MySQL 검사 결과 저장 |
-
-## 주요 동작
-
-- Jetson은 `background` 판정 시 수집 중인 결과를 초기화합니다.
-- 배경이 아닌 분류 결과 5개를 모아 다수결로 최종 클래스를 결정합니다. 신뢰도는 최종 클래스에 해당하는 결과들의 평균입니다.
-- 클래스가 `pass`이면 정상, 나머지는 불량으로 전송하며, 판정 후 2초 동안 다음 측정을 기다립니다.
-- STM32는 판정과 센서 상태를 이용해 서보 분류 및 컨베이어를 제어하고 정상·불량 개수를 관리합니다. 판정 누락, 출구 감지 시간 초과, 경로 불일치 등의 오류를 처리합니다.
-- SQL 클라이언트는 `IMAGE` 메시지를 `qc_db.qc_result`에 저장합니다.
-
-## 준비 사항
-
-| 구성 요소 | 필요 항목 |
-| --- | --- |
-| Jetson | Python 3, OpenCV, Ultralytics 및 장치에 맞는 PyTorch, 카메라, GUI 화면, 분류 모델 |
-| STM32 | STM32F411RE 보드, 연결된 컨베이어·서보·센서·LCD·AT 명령 Wi-Fi 모듈, ST Arm GCC, CMake 3.20 이상, Ninja, 다운로드 도구 |
-| SQL 클라이언트 | Linux C 컴파일러, pthread, MySQL/MariaDB 클라이언트 개발 라이브러리, MySQL 호환 DB |
-| 공통 | 각 클라이언트가 접근할 수 있는 TCP 중계 서버와 서로 다른 로그인 ID |
-
-실제 핀과 주변장치 설정은 `stm32_client/Core/Inc/main.h`, `Core/Src/main.c`, `conveyor_control.ioc`를 확인하세요.
-
-## 실행 방법
-
-### 1. 중계 서버와 DB 준비
-
-중계 서버를 먼저 실행하고 클라이언트 계정을 준비합니다. 현재 Jetson 코드의 서버 주소는 `10.10.16.78:5000`, 로그인 ID는 `QC_CHK`, 수신 대상은 `UTW_SQL`과 `UTW_ARD`입니다. 실제 서버 설정과 일치해야 합니다.
-
-SQL 코드에는 DB 주소 `127.0.0.1`, 사용자 `db_username`, 비밀번호 `db_password`, DB 이름 `qc_db`가 고정되어 있습니다. 현재 환경변수나 설정 파일을 읽는 기능은 없으므로 실제 환경에 맞추려면 별도의 코드 수정이 필요합니다. 실제 비밀번호를 저장소에 커밋하지 마세요.
-
-`qc_result`에는 다음 INSERT 대상 열이 있어야 합니다. 저장소에 공식 DDL이 없으므로 DB 관리 시 적절한 자료형과 제약조건을 정의하세요.
-
-| 열 | 저장 값 |
-| --- | --- |
-| `inspected_at` | DB 서버의 현재 시각 (`NOW()`) |
-| `qc_pass` | 정상 `1`, 불량 `0` |
-| `fail_reason` | 정상일 때 SQL `NULL`, 불량일 때 클래스 이름의 대문자 |
-| `confidence` | 백분율 신뢰도 |
-
-### 2. SQL 클라이언트 빌드 및 실행
-
-Debian/Ubuntu에서는 `build-essential`, `default-libmysqlclient-dev` 패키지가 필요합니다.
-
-저장소 루트에서:
-
-```sh
-mkdir -p /tmp/qc-build
-cc sql_client/sql_client.c -o /tmp/qc-build/sql_client \
-  $(mysql_config --cflags --libs) -pthread
-/tmp/qc-build/sql_client <서버_IP> <포트> UTW_SQL
-```
-
-클라이언트는 중계 서버에 `[UTW_SQL:PASSWD]` 형식으로 로그인합니다. 종료할 때 표준 입력에 `quit`을 입력합니다.
-
-### 3. STM32 설정 및 빌드
-
-```sh
-cd stm32_client
-cp Core/Inc/wifi_config.h.example Core/Inc/wifi_config.h
-```
-
-생성한 로컬 헤더의 Wi-Fi SSID·비밀번호, 서버 주소·포트, 로그인 ID·비밀번호를 설정합니다. Jetson의 수신 대상과 맞추려면 STM32 로그인 ID는 `UTW_ARD`를 사용합니다. `WIFI_REPORT_TO`가 `X`이면 상태 보고 전송이 비활성화되며, 수신 계정을 지정하면 보고를 전송합니다. 이 헤더는 Git에서 제외됩니다.
-
-ST Arm GCC가 PATH에 있는 상태에서:
-
-```sh
-cmake --preset Debug
-cmake --build --preset Debug
-```
-
-결과물은 `build/Debug/conveyor_control.elf`입니다. ST-Link 등 보드에 맞는 도구로 다운로드하세요. 빌드 설정에 ST GCC의 `-fcyclomatic-complexity` 옵션이 포함되어 있어 일반 Arm GCC에서는 별도 CMake 설정으로 해당 측정 옵션을 제외해야 합니다. 자세한 내용은 [STM32 README](stm32_client/README.md)를 참고하세요.
-
-### 4. Jetson 영상 판정 실행
-
-저장소 루트에서 가상환경을 준비합니다.
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install ultralytics opencv-python
-```
-
-Jetson의 GPU 가속을 사용하려면 JetPack 버전에 맞는 NVIDIA PyTorch 설치 방법을 적용하세요. 일반 pip 설치만으로 CUDA 호환성이 보장되지는 않습니다. 저장소에는 의존성 버전 잠금 파일이 없습니다.
-
-1. 학습한 **분류 모델**을 `jetson_client/best.pt`에 배치합니다. 코드는 `result.probs`를 사용하므로 객체 검출 모델과는 호환되지 않습니다.
-2. 코드의 `HOST`, `PORT`, 로그인 정보와 수신 계정이 서버 설정과 일치하는지 확인합니다. 현재 CLI 및 환경변수 설정 기능은 없습니다.
-3. 카메라 인덱스 `0`과 GUI 화면을 사용할 수 있는 환경에서 실행합니다.
-
-```sh
-python jetson_client/qc_client.py
-```
-
-영상 창에서 `q`, `Q` 또는 `Esc`로 종료합니다.
-
-## 통신 형식
-
-Jetson은 동일한 판정 결과를 두 수신 계정에 전송합니다.
-
-```text
-[UTW_SQL]IMAGE@PASS@NULL@98.5
 [UTW_ARD]IMAGE@PASS@NULL@98.5
-[UTW_SQL]IMAGE@FAIL@<불량_클래스_대문자>@92.1
-[UTW_ARD]IMAGE@FAIL@<불량_클래스_대문자>@92.1
+[UTW_ARD]IMAGE@FAIL@<불량_클래스>@92.1
+
+[UTW_SQL]IMAGE@PASS@NULL@98.5
+[UTW_SQL]IMAGE@FAIL@<불량_클래스>@92.1
 ```
 
-중계 서버는 수신자에게 전달할 때 `[QC_CHK]` 같은 발신자 표기를 붙이는 방식이어야 합니다. STM32는 이 표기를 제거한 뒤 `IMAGE@PASS@…`, `IMAGE@FAIL@…`을 처리하며, 단독 문자열 `PASS`/`NORMAL`, `FAIL`/`DEFECT`도 받습니다.
+| 항목 | 내용 |
+| --- | --- |
+| `PASS` / `FAIL` | 정상·불량 판정 |
+| 불량 클래스 | 불량 유형 |
+| 신뢰도 | 최종 분류 결과의 평균 신뢰도 |
 
-STM32 상태 보고의 본문 형식은 다음과 같습니다. 설정된 수신자 접두사가 앞에 붙습니다.
+SQL 클라이언트는 수신한 결과를 `qc_db.qc_result`에 저장합니다.
+
+| 저장 항목 | 내용 |
+| --- | --- |
+| `inspected_at` | 검사 시각 |
+| `qc_pass` | 정상·불량 여부 |
+| `fail_reason` | 불량 유형 |
+| `confidence` | 판정 신뢰도 |
+
+## 6. 시행착오와 개선
+
+팀 프로젝트를 진행하며 다음 사항을 개선했습니다.
+
+| 문제 | 개선 내용 |
+| --- | --- |
+| 트래킹 센서 간 간섭으로 오감지 발생 | 센서 설치 방향과 각도를 조정해 간섭 감소 |
+| 센서 입력이 순간적으로 변하는 현상 | 입력 상태가 50 ms 이상 유지될 때 상태를 변경하도록 처리 |
+| 이송 속도에 비해 품질 판정이 늦어짐 | 판정에 사용하는 프레임 수를 조정하고 5개 결과의 다수결 적용 |
+| 빛 반사와 옅은 스크래치로 인한 오분류 | 학습 이미지와 에폭 수를 늘려 분류 모델 재학습 |
+
+## 7. 코드 구성
 
 ```text
-DONE,NORMAL,<정상_개수>,<불량_개수>
-DONE,DEFECT,<정상_개수>,<불량_개수>
-STATE,<RUN|MANUAL_STOP|ERROR_STOP|RESTART>
-ERROR,<오류_이름>
+kccistc_jetson_stm_project/
+├── README.md
+├── jetson_client/
+│   └── qc_client.py          # 영상 분류 및 판정 결과 전송
+├── stm32_client/            # STM32 펌웨어
+│   ├── Core/
+│   │   ├── Inc/
+│   │   └── Src/
+│   ├── Drivers/
+│   └── conveyor_control.ioc
+└── sql_client/
+    └── sql_client.c         # 검사 결과 수신 및 MySQL 저장
 ```
-## 시행착오와 해결
 
-| 문제 | 원인 | 해결 |
-| --- | --- | --- |
-| 빛 번짐이나 옅은 스크래치가 있는 이미지에서 불량 제품을 정상(`pass`)으로 판정 | 빛이 반사되거나 스크래치의 대비가 낮을 때 외관 결함을 구분하기 어려웠습니다. | 학습 이미지 수와 에폭(epoch) 수를 늘려 YOLO 분류 모델을 다시 학습했습니다. |
-| 트래킹 센서 간 간섭으로 오감지 발생 | 센서가 가까운 위치에서 비슷한 방향을 향하면 서로를 감지했습니다. | 센서의 설치 방향과 각도를 조정해 간섭을 줄였습니다. |
-| 트래킹 센서의 감지 상태가 순간적으로 바뀜 | 짧게 튀는 입력이 감지 또는 해제로 반영됐습니다. | STM32에서 입구와 정상 출구 센서의 입력이 50 ms 이상 유지된 경우에만 감지 상태가 바뀌도록 했습니다. |
-| 컨베이어 이송 속도에 비해 품질 판정이 늦음 | 한 제품의 판정을 확정하기까지 여러 프레임을 촬영하고 분류해야 했습니다. | 판정에 사용하는 프레임 수를 줄였습니다. 현재 Jetson 코드는 제품 분류 결과 5개를 모아 다수결로 판정합니다. |
+- [STM32 펌웨어](./stm32_client/)
+- [Jetson 영상 판정 코드](./jetson_client/qc_client.py)
+- [SQL 클라이언트 코드](./sql_client/sql_client.c)
+- [STM32 빌드 및 설정 안내](./stm32_client/README.md)
 
-## 검증 및 제한 사항
+## 8. 프로젝트를 통해 얻은 경험
 
-저장소에는 자동화된 테스트 스위트가 없습니다. 구성 요소별 빌드 후 실제 환경에서 다음을 확인하세요.
+- STM32를 이용한 센서 입력과 구동장치 제어
+- 서보모터의 움직임을 이용한 물품 분류 경로 구현
+- LCD를 활용한 시스템 정보 표시
+- 하드웨어의 실제 동작을 확인하며 제어 코드를 적용하는 경험
+- 영상 판정·통신·하드웨어 제어를 연결하는 팀 프로젝트 참여
 
-- Jetson: 카메라 열기, 모델 로드, 정상·불량 판정 및 두 계정으로 결과 전송
-- STM32: 서버 연결, 판정 수신, 센서 감지에 따른 분류, 개수 집계 및 오류 정지
-- SQL: 판정 메시지 수신 후 `qc_result`에 정상·불량 레코드 저장
+## 🔗 원본 팀 저장소
 
-클라우드의 일반 x86 Linux 환경에서는 코드 분석과 빌드, CPU 기반 소프트웨어 검증이 가능합니다. Jetson GPU, 카메라 GUI, STM32 다운로드 및 모터·센서 동작은 해당 장비에서 검증해야 합니다. 모델과 중계 서버가 없으면 전체 검사 흐름을 실행할 수 없습니다.
+https://github.com/ruruo1385/kccistc_jetson_stm_project
